@@ -140,6 +140,12 @@ fun DiscoverScreen(
                         contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)
                     ) {
                         discoverSection(
+                            title = "Right now",
+                            shelves = listOfNotNull(uiState.timeOfDayShelf),
+                            viewModel = viewModel,
+                            onOpenYouTubePage = onOpenYouTubePage
+                        )
+                        discoverSection(
                             title = "Made for you",
                             shelves = uiState.homeShelves,
                             viewModel = viewModel,

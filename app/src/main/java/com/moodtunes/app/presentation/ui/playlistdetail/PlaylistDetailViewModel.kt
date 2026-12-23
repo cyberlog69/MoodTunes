@@ -1,8 +1,10 @@
 package com.moodtunes.app.presentation.ui.playlistdetail
 
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.moodtunes.app.data.local.playlist.PlaylistTransferManager
 import com.moodtunes.app.domain.model.Playlist
 import com.moodtunes.app.domain.model.Song
 import com.moodtunes.app.domain.repository.IMusicRepository
@@ -36,6 +38,7 @@ class PlaylistDetailViewModel @Inject constructor(
     private val renamePlaylistUseCase: RenamePlaylistUseCase,
     private val deletePlaylistUseCase: DeletePlaylistUseCase,
     private val updatePlaylistCoverUseCase: UpdatePlaylistCoverUseCase,
+    private val playlistTransferManager: PlaylistTransferManager,
     private val playbackManager: PlaybackManager
 ) : ViewModel() {
 
@@ -44,6 +47,8 @@ class PlaylistDetailViewModel @Inject constructor(
     private val _pickerSongs = MutableStateFlow<List<Song>>(emptyList())
     private val _pickerQuery = MutableStateFlow("")
     private val _isLoading = MutableStateFlow(true)
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     val uiState: StateFlow<PlaylistDetailUiState> = combine(
         getPlaylistUseCase(playlistId),
@@ -132,6 +137,13 @@ class PlaylistDetailViewModel @Inject constructor(
     fun removeCover() {
         viewModelScope.launch {
             updatePlaylistCoverUseCase(playlistId, null)
+        }
+    }
+
+    fun exportM3u(uri: Uri) {
+        viewModelScope.launch {
+            val ok = playlistTransferManager.exportPlaylistM3u(playlistId, uri)
+            _messages.tryEmit(if (ok) "Playlist exported as M3U" else "Could not export playlist")
         }
     }
 

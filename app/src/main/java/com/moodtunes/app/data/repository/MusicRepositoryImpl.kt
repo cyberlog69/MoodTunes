@@ -3,6 +3,8 @@ package com.moodtunes.app.data.repository
 import com.moodtunes.app.data.local.db.dao.SongDao
 import com.moodtunes.app.data.local.db.entity.toDomain
 import com.moodtunes.app.data.local.db.entity.toEntity
+import com.moodtunes.app.domain.model.ListeningStats
+import com.moodtunes.app.domain.model.ListeningStatsCalculator
 import com.moodtunes.app.domain.model.Song
 import com.moodtunes.app.domain.repository.IMusicRepository
 import kotlinx.coroutines.flow.Flow
@@ -39,4 +41,9 @@ class MusicRepositoryImpl @Inject constructor(
 
     override fun getMostPlayed(limit: Int): Flow<List<Song>> =
         songDao.getMostPlayed(limit).map { entities -> entities.map { it.toDomain() } }
+
+    override fun getListeningStats(): Flow<ListeningStats> =
+        songDao.getPlayedSongs().map { entities ->
+            ListeningStatsCalculator.compute(entities.map { it.toDomain() })
+        }
 }

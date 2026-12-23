@@ -1,5 +1,9 @@
 package com.moodtunes.app.presentation.ui.collection
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,27 +18,41 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.moodtunes.app.domain.model.ListeningStats
 import com.moodtunes.app.domain.model.Playlist
+import com.moodtunes.app.domain.model.Song
 import com.moodtunes.app.domain.model.YouTubeItem
 import com.moodtunes.app.presentation.ui.components.MiniPlayer
 import com.moodtunes.app.presentation.ui.components.SongItem
+
+private val M3U_MIME_TYPES = arrayOf(
+    "audio/x-mpegurl",
+    "audio/mpegurl",
+    "application/vnd.apple.mpegurl",
+    "text/plain"
+)
 
 @Composable
 fun CollectionScreen(
@@ -46,6 +64,19 @@ fun CollectionScreen(
     onNavigateToPlaylist: (Long) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val importM3uLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let(viewModel::importM3u)
+    }
+
+    LaunchedEffect(uiState.message) {
+        uiState.message?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            viewModel.consumeMessage()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -157,12 +188,49 @@ fun CollectionScreen(
 
                     uiState.selectedTab == CollectionTab.PLAYLISTS -> {
                         if (uiState.localPlaylists.isEmpty()) {
-                            EmptyCollectionMessage("No playlists yet. Save a song to a playlist from its menu.")
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "No playlists yet. Save a song to a playlist from its menu, or import an M3U file.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(16.dp))
+                                OutlinedButton(
+                                    onClick = { importM3uLauncher.launch(M3U_MIME_TYPES) },
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Import M3U")
+                                }
+                            }
                         } else {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)
                             ) {
+                                item(key = "import_m3u") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { importM3uLauncher.launch(M3U_MIME_TYPES) },
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Import M3U")
+                                        }
+                                    }
+                                }
                                 items(uiState.localPlaylists, key = { "playlist_${it.id}" }) { playlist ->
                                     PlaylistRow(
                                         playlist = playlist,
@@ -170,6 +238,25 @@ fun CollectionScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    uiState.selectedTab == CollectionTab.STATS -> {
+                        val stats = uiState.stats
+                        if (stats == null || !stats.hasHistory) {
+                            EmptyCollectionMessage("Play some music and your listening stats will appear here.")
+                        } else {
+                            ListeningStatsContent(
+                                stats = stats,
+                                songs = uiState.songs,
+                                currentSongId = uiState.currentSong?.id,
+                                bottomPadding = bottomPadding,
+                                onPlay = { index ->
+                                    viewModel.playSong(uiState.songs, index)
+                                    onNavigateToPlayer()
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite
+                            )
                         }
                     }
 
@@ -193,6 +280,12 @@ fun CollectionScreen(
                             )
                         }
                     }
+
+                    uiState.selectedTab == CollectionTab.RECENT ->
+                        EmptyCollectionMessage("No recently played songs yet. Play something and it will show up here.")
+
+                    uiState.selectedTab == CollectionTab.TOP ->
+                        EmptyCollectionMessage("No play history yet. Your most played tracks will appear here.")
 
                     else -> {
                         val catalogue = uiState.shelves.catalogueItems()
@@ -244,6 +337,93 @@ fun CollectionScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ListeningStatsContent(
+    stats: ListeningStats,
+    songs: List<Song>,
+    currentSongId: Long?,
+    bottomPadding: Dp,
+    onPlay: (Int) -> Unit,
+    onToggleFavorite: (Song) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)
+    ) {
+        item(key = "stats_card") {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatCell("Total plays", stats.totalPlays.toString(), Modifier.weight(1f))
+                        StatCell("Listening time", stats.formattedListeningTime, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatCell("Tracks", stats.uniqueTracks.toString(), Modifier.weight(1f))
+                        StatCell("Artists", stats.uniqueArtists.toString(), Modifier.weight(1f))
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    stats.topArtist?.let { artist ->
+                        Text(
+                            text = "Top artist: $artist (${stats.topArtistPlays} plays)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = "${stats.tracksPlayedThisYear} tracks played this year",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        item(key = "stats_top_header") {
+            Text(
+                text = "Most played",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
+            )
+        }
+        itemsIndexed(
+            songs,
+            key = { index, song -> "stats_song_${song.videoId ?: song.id}_$index" }
+        ) { index, song ->
+            SongItem(
+                song = song,
+                isPlaying = currentSongId == song.id,
+                onClick = { onPlay(index) },
+                onFavoriteClick = { onToggleFavorite(song) },
+                onMoreClick = null
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

@@ -3,7 +3,10 @@ package com.moodtunes.app.presentation.ui.discover
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.moodtunes.app.data.remote.OnlineStreamRepository
+import com.moodtunes.app.data.remote.recommendation.TimeOfDayRecommendation
+import com.moodtunes.app.data.remote.recommendation.TimeOfDayRecommender
 import com.moodtunes.app.domain.model.Song
+import com.moodtunes.app.domain.model.YouTubeItem
 import com.moodtunes.app.domain.model.YouTubePage
 import com.moodtunes.app.domain.model.YouTubeShelf
 import com.moodtunes.app.service.PlaybackManager
@@ -22,6 +25,7 @@ import javax.inject.Inject
 data class DiscoverUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
+    val timeOfDayShelf: YouTubeShelf? = null,
     val homeShelves: List<YouTubeShelf> = emptyList(),
     val chartShelves: List<YouTubeShelf> = emptyList(),
     val moodShelves: List<YouTubeShelf> = emptyList(),
@@ -30,13 +34,14 @@ data class DiscoverUiState(
     val isPlaying: Boolean = false
 ) {
     val isEmpty: Boolean
-        get() = !isLoading && homeShelves.isEmpty() && chartShelves.isEmpty() &&
+        get() = !isLoading && timeOfDayShelf == null && homeShelves.isEmpty() && chartShelves.isEmpty() &&
             moodShelves.isEmpty() && releaseShelves.isEmpty()
 }
 
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
     private val onlineStreamRepository: OnlineStreamRepository,
+    private val timeOfDayRecommender: TimeOfDayRecommender,
     private val playbackManager: PlaybackManager
 ) : ViewModel() {
 
@@ -58,26 +63,44 @@ class DiscoverViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = _state.value.copy(isLoading = true, error = null)
 
-            val result = coroutineScope {
+            val fetched = coroutineScope {
                 val home = async { runCatching { onlineStreamRepository.getHome() }.getOrNull() }
                 val charts = async { runCatching { onlineStreamRepository.getCharts() }.getOrNull() }
                 val moods = async { runCatching { onlineStreamRepository.getMoodsAndGenres() }.getOrNull() }
                 val releases = async { runCatching { onlineStreamRepository.getNewReleases() }.getOrNull() }
-                listOf(home.await(), charts.await(), moods.await(), releases.await())
+                val timeOfDay = async {
+                    runCatching { timeOfDayRecommender.getRecommendations(limit = 12) }.getOrNull()
+                }
+                DiscoverFetch(
+                    home = home.await(),
+                    charts = charts.await(),
+                    moods = moods.await(),
+                    releases = releases.await(),
+                    timeOfDay = timeOfDay.await()
+                )
             }
+            val homePage = fetched.home
+            val chartPage = fetched.charts
+            val moodPage = fetched.moods
+            val releasePage = fetched.releases
+            val timeOfDay = fetched.timeOfDay
 
-            val homePage = result[0]
-            val chartPage = result[1]
-            val moodPage = result[2]
-            val releasePage = result[3]
+            val timeOfDayShelf = timeOfDay?.takeIf { it.songs.isNotEmpty() }?.let { recommendation ->
+                YouTubeShelf(
+                    title = recommendation.slot.title,
+                    subtitle = recommendation.slot.subtitle,
+                    items = recommendation.songs.map { YouTubeItem.Track(it) }
+                )
+            }
 
             _state.value = _state.value.copy(
                 isLoading = false,
+                timeOfDayShelf = timeOfDayShelf,
                 homeShelves = homePage.shelves(),
                 chartShelves = chartPage.shelves(),
                 moodShelves = moodPage.shelves(),
                 releaseShelves = releasePage.shelves(),
-                error = if (listOf(homePage, chartPage, moodPage, releasePage).all { it == null }) {
+                error = if (listOf(homePage, chartPage, moodPage, releasePage, timeOfDay).all { it == null }) {
                     "YouTube Music is unreachable right now. Check your connection and try again."
                 } else null
             )
@@ -101,4 +124,12 @@ class DiscoverViewModel @Inject constructor(
     }
 
     fun playPause() = playbackManager.playPause()
+
+    private data class DiscoverFetch(
+        val home: YouTubePage?,
+        val charts: YouTubePage?,
+        val moods: YouTubePage?,
+        val releases: YouTubePage?,
+        val timeOfDay: TimeOfDayRecommendation?
+    )
 }

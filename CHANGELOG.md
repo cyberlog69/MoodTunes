@@ -4,6 +4,28 @@ All notable changes to MoodTunes are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [3.1.0] - 2026-11-25
+
+### Added
+
+- **Library → Recent** — the 50 most recently played tracks, using the play
+  history that was already recorded on-device.
+- **Library → Most Played** — top tracks ranked by local play count.
+- **Library → Stats** — all-time totals (plays, estimated listening time,
+  unique tracks and artists), your top artist, tracks played this year, and the
+  most-played list.
+- **Time-of-day mix on Home** — a “Right now” shelf with a Morning, Afternoon or
+  Late Night mix chosen from the current hour.
+- **Queue persistence** — the queue, current track, seek position, shuffle and
+  repeat state now survive an app restart. Playback resumes paused on the last
+  track so it never starts audio on its own.
+- **Playlist M3U export** — export any playlist as an `.m3u` file from the
+  playlist screen.
+- **Playlist M3U import** — import M3U/M3U8 files from the Playlists tab.
+  YouTube and YouTube Music links (`watch?v=`, `youtu.be`, `/shorts/`) are
+  rebuilt into playable streaming tracks; duplicate and non-YouTube entries are
+  handled cleanly.
+
 ## [3.0.2] - 2026-11-25
 
 ### Fixed

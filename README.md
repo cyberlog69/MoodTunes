@@ -6,7 +6,7 @@
 [![Media3](https://img.shields.io/badge/Audio-androidx.media3%20ExoPlayer-FF6F00?style=flat-square)](https://developer.android.com/guide/topics/media/media3)
 [![Hilt](https://img.shields.io/badge/DI-Hilt-00897B?style=flat-square)](https://dagger.dev/hilt/)
 [![Room](https://img.shields.io/badge/Database-Room%202.7-4285F4?style=flat-square)](https://developer.android.com/training/data-storage/room)
-[![Release](https://img.shields.io/badge/Version-v3.0.2-blue?style=flat-square)](https://github.com/cyberlog69/MoodTunes/releases)
+[![Release](https://img.shields.io/badge/Version-v3.1.0-blue?style=flat-square)](https://github.com/cyberlog69/MoodTunes/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
 
 ---
@@ -65,7 +65,10 @@ on-device.
 - **🔁 Smooth Crossfade & Gapless**: Configurable crossfade transitions between tracks and true gapless playback.
 
 ### 📚 Library & Tooling
-- **📁 Full Playlist Management**: Create, rename, delete, add/remove songs, and reorder tracks within playlists, persisted in Room.
+- **📁 Full Playlist Management**: Create, rename, delete, add/remove songs, and reorder tracks within playlists, persisted in Room. Playlists can be exported to and imported from M3U files.
+- **🕘 Listening History & Stats**: Recent and Most Played views plus an all-time stats card (plays, listening time, artists, top tracks) built from on-device play history.
+- **🕒 Time-of-Day Mixes**: a “Right now” Home shelf with a Morning, Afternoon or Late Night mix based on the current hour.
+- **💾 Persistent Queue**: queue, current track, position, shuffle and repeat survive app restarts (restored paused).
 - **🔍 YouTube Search**: Debounced online search by song, album, artist or playlist, with lyric matching.
 - **❤️ Favorites Management**: Save and toggle favorite YouTube tracks persisted locally via Room database.
 
@@ -117,7 +120,7 @@ app/src/main/java/com/moodtunes/app/
 ## 📱 Screens Overview
 
 1. **Home (Discover)**: YouTube Music's browse surfaces — Made for you, Charts, Moods & genres and New releases — as horizontal shelves, with bottom navigation.
-2. **Library**: Six tabs — *Liked*, *Albums*, *Artists* and *YT Playlists* from the connected account, plus app-managed *Favorites* and *Playlists*.
+2. **Library**: Tabs for *Liked*, *Albums*, *Artists* and *YT Playlists* from the connected account, plus app-managed *Favorites*, *Recent*, *Most Played*, *Stats* and *Playlists*.
 3. **Search**: Typed YouTube Music results, Top result, suggestions, lyric matching and playlist matches.
 4. **Player Screen**: Immersive full-screen player with rotating vinyl disc animation, live FFT visualizer overlay, 3D reverb acoustic toggles, seek bar, queue drawer, and favorite heart toggle.
 5. **Lyrics Screen**: Synchronized Spotify-style lyrics with tap-to-seek, smooth auto-scroll, dynamic background gradients, and lyrics sharing.

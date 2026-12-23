@@ -97,6 +97,8 @@ class PlaybackManager @Inject constructor(
     private var radioFetchJob: Job? = null
     private var radioLoadedForSongId: Long? = null
     private var queueGeneration = 0
+    private var lastQueuePersistAtMs = 0L
+    private var pendingRestoreRecordSkip = false
 
     init {
         // Declared after every property initializer above: this collector can
@@ -131,10 +133,64 @@ class PlaybackManager @Inject constructor(
                     )
                 )
                 attachListener(controller)
+                restoreSavedQueue(controller)
             } catch (e: Exception) {
                 Timber.e(e, "Failed to connect to media session")
             }
         }, MoreExecutors.directExecutor())
+    }
+
+    /**
+     * Restores the last queue, current track, position, shuffle and repeat
+     * state after a process restart. Playback stays paused until the user taps
+     * play so the app never starts blasting audio on its own.
+     */
+    private fun restoreSavedQueue(controller: MediaController) {
+        if (_playlist.value.isNotEmpty() || controller.mediaItemCount > 0) return
+        val saved = playbackPreferencesRepository.loadPlaybackQueue() ?: return
+        val queue = saved.songs
+        if (queue.isEmpty()) return
+        val index = saved.index.coerceIn(0, queue.lastIndex)
+
+        _playlist.value = queue
+        _currentSong.value = queue[index]
+        _currentPositionMs.value = saved.positionMs
+        _isShuffleEnabled.value = saved.shuffleEnabled
+        _repeatMode.value = saved.repeatMode
+        controller.shuffleModeEnabled = saved.shuffleEnabled
+        controller.repeatMode = saved.repeatMode
+
+        pendingRestoreRecordSkip = true
+        controller.setMediaItems(queue.map { createMediaItem(it) }, index, saved.positionMs)
+        controller.prepare()
+        Timber.i("Restored saved queue (%d tracks, index %d, pos %d)", queue.size, index, saved.positionMs)
+    }
+
+    /** Snapshots the queue so it survives app restarts. */
+    private fun persistPlaybackQueue(
+        indexOverride: Int? = null,
+        positionOverride: Long? = null,
+        shuffleOverride: Boolean? = null,
+        repeatOverride: Int? = null
+    ) {
+        val queue = _playlist.value
+        if (queue.isEmpty()) return
+        val controller = mediaController
+        val index = (indexOverride
+            ?: controller?.currentMediaItemIndex?.takeIf { it >= 0 }
+            ?: _currentSong.value?.let { current -> queue.indexOfFirst { it.id == current.id }.takeIf { it >= 0 } }
+            ?: 0).coerceIn(0, queue.lastIndex)
+        val position = positionOverride
+            ?: runCatching { controller?.currentPosition }.getOrNull()
+            ?: _currentPositionMs.value
+        lastQueuePersistAtMs = System.currentTimeMillis()
+        playbackPreferencesRepository.savePlaybackQueue(
+            songs = queue,
+            index = index,
+            positionMs = position.coerceAtLeast(0L),
+            shuffleEnabled = shuffleOverride ?: _isShuffleEnabled.value,
+            repeatMode = repeatOverride ?: _repeatMode.value
+        )
     }
 
     fun playSongs(
@@ -161,6 +217,7 @@ class PlaybackManager @Inject constructor(
         radioLoadedForSongId = null
         radioFetchJob?.cancel()
         _currentSong.value = effectiveSongs.getOrNull(effectiveStart)
+        persistPlaybackQueue(indexOverride = effectiveStart, positionOverride = 0L)
 
         scope.launch {
             val controller = mediaController ?: run {
@@ -278,6 +335,7 @@ class PlaybackManager @Inject constructor(
         val newMode = !controller.shuffleModeEnabled
         controller.shuffleModeEnabled = newMode
         _isShuffleEnabled.value = newMode
+        persistPlaybackQueue(shuffleOverride = newMode)
     }
 
     fun toggleRepeat() {
@@ -289,6 +347,7 @@ class PlaybackManager @Inject constructor(
         }
         controller.repeatMode = nextMode
         _repeatMode.value = nextMode
+        persistPlaybackQueue(repeatOverride = nextMode)
     }
 
     // ── Playback speed & pitch ───────────────────────────────────────────────
@@ -355,6 +414,7 @@ class PlaybackManager @Inject constructor(
         _playlist.value = _playlist.value.map {
             if (it.id == songId) it.copy(isFavorite = isFavorite) else it
         }
+        persistPlaybackQueue()
     }
 
     // ── Crossfade ────────────────────────────────────────────────────────────
@@ -418,6 +478,7 @@ class PlaybackManager @Inject constructor(
         controller.seekToDefaultPosition(index)
         controller.play()
         _currentSong.value = queue[index]
+        persistPlaybackQueue(indexOverride = index, positionOverride = 0L)
     }
 
     fun addToQueue(song: Song) {
@@ -430,6 +491,7 @@ class PlaybackManager @Inject constructor(
         val mediaItem = createMediaItem(song)
         controller.addMediaItem(mediaItem)
         _playlist.value = queue + song
+        persistPlaybackQueue()
         if (song.isStream) {
             scope.launch {
                 runCatching { onlineStreamRepository.resolveDirectStreamUrl(song.uri.toString()) }
@@ -451,6 +513,7 @@ class PlaybackManager @Inject constructor(
         val mutable = queue.toMutableList()
         mutable.add(insertIndex, song)
         _playlist.value = mutable
+        persistPlaybackQueue()
         if (song.isStream) {
             scope.launch {
                 runCatching { onlineStreamRepository.resolveDirectStreamUrl(song.uri.toString()) }
@@ -464,6 +527,7 @@ class PlaybackManager @Inject constructor(
         if (index !in queue.indices) return
         controller.removeMediaItem(index)
         _playlist.value = queue.toMutableList().apply { removeAt(index) }
+        persistPlaybackQueue()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -475,6 +539,7 @@ class PlaybackManager @Inject constructor(
             val item = removeAt(fromIndex)
             add(toIndex, item)
         }
+        persistPlaybackQueue()
     }
 
     /**
@@ -531,6 +596,7 @@ class PlaybackManager @Inject constructor(
 
         _playlist.value = _playlist.value + fresh
         controller.addMediaItems(fresh.map(::toMediaItem))
+        persistPlaybackQueue()
     }
 
     private fun toMediaItem(song: Song, uriOverride: Uri? = null): MediaItem =
@@ -564,12 +630,14 @@ class PlaybackManager @Inject constructor(
                     }
                 }
                 _playlist.value = listOf(currentSong)
+                persistPlaybackQueue(indexOverride = 0)
             }
         } else {
             controller.clearMediaItems()
             _playlist.value = emptyList()
             _currentSong.value = null
             _isPlaying.value = false
+            playbackPreferencesRepository.clearSavedPlaybackQueue()
         }
     }
 
@@ -626,7 +694,12 @@ class PlaybackManager @Inject constructor(
         controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
-                if (isPlaying) startProgressTracking() else progressJob?.cancel()
+                if (isPlaying) {
+                    startProgressTracking()
+                } else {
+                    progressJob?.cancel()
+                    persistPlaybackQueue(positionOverride = runCatching { controller.currentPosition }.getOrNull())
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -638,8 +711,13 @@ class PlaybackManager @Inject constructor(
                 val current = _playlist.value.getOrNull(index)
                 if (current != null) {
                     _currentSong.value = current
-                    // Record the listen for Discovery/Personalization.
-                    recordPlay(current, reason)
+                    // Record the listen for Discovery/Personalization. A queue
+                    // restored at startup is not a new listen.
+                    if (pendingRestoreRecordSkip) {
+                        pendingRestoreRecordSkip = false
+                    } else {
+                        recordPlay(current, reason)
+                    }
 
                     // Pre-resolve next stream track in the queue for seamless playback transitions
                     val nextIndex = index + 1
@@ -672,6 +750,9 @@ class PlaybackManager @Inject constructor(
                 _durationMs.value = controller.duration.coerceAtLeast(0L)
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     fadeIn()
+                    // playSongs() persists its own queue/index; other
+                    // transitions start the new track at position zero.
+                    persistPlaybackQueue(indexOverride = index, positionOverride = 0L)
                 }
             }
 
@@ -859,6 +940,9 @@ class PlaybackManager @Inject constructor(
                     _currentPositionMs.value = controller.currentPosition.coerceAtLeast(0L)
                     _durationMs.value = controller.duration.coerceAtLeast(0L)
                 }
+                if (System.currentTimeMillis() - lastQueuePersistAtMs >= QUEUE_PERSIST_INTERVAL_MS) {
+                    persistPlaybackQueue()
+                }
 
                 delay(500)
             }
@@ -879,6 +963,7 @@ class PlaybackManager @Inject constructor(
         private const val MAX_AUTO_SKIPS = 3
         private const val MAX_RETRY_ATTEMPTS = 3
         private const val RETRY_BACKOFF_MS = 1500L
+        private const val QUEUE_PERSIST_INTERVAL_MS = 5000L
 
         private val NETWORK_ERROR_CODES = setOf(
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

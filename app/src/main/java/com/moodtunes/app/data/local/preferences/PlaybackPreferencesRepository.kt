@@ -2,9 +2,22 @@ package com.moodtunes.app.data.local.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.moodtunes.app.data.local.db.SongJsonSerializer
+import com.moodtunes.app.domain.model.Song
 import dagger.hilt.android.qualifiers.ApplicationContext
+import org.json.JSONArray
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** Last playback queue snapshot restored when the app process restarts. */
+data class SavedPlaybackQueue(
+    val songs: List<Song>,
+    val index: Int,
+    val positionMs: Long,
+    val shuffleEnabled: Boolean,
+    val repeatMode: Int
+)
 
 /**
  * Persists playback-related settings (speed, crossfade, equalizer, audio effects, visualizer)
@@ -128,5 +141,60 @@ class PlaybackPreferencesRepository @Inject constructor(
         if (raw.isBlank()) return List(bandCount) { 0f }
         val parsed = raw.split(",").mapNotNull { it.toFloatOrNull() }
         return if (parsed.size == bandCount) parsed else List(bandCount) { 0f }
+    }
+
+    // ── Queue persistence ────────────────────────────────────────────────────
+
+    fun savePlaybackQueue(
+        songs: List<Song>,
+        index: Int,
+        positionMs: Long,
+        shuffleEnabled: Boolean,
+        repeatMode: Int
+    ) {
+        if (songs.isEmpty()) {
+            clearSavedPlaybackQueue()
+            return
+        }
+        val capped = songs.take(MAX_SAVED_QUEUE_SIZE)
+        val safeIndex = index.coerceIn(0, capped.lastIndex)
+        val json = JSONObject().apply {
+            put("version", 1)
+            put("songs", JSONArray().apply {
+                capped.forEach { put(SongJsonSerializer.serialize(it)) }
+            })
+            put("index", safeIndex)
+            put("positionMs", positionMs.coerceAtLeast(0L))
+            put("shuffle", shuffleEnabled)
+            put("repeatMode", repeatMode)
+        }.toString()
+        prefs.edit().putString(KEY_SAVED_QUEUE, json).apply()
+    }
+
+    fun loadPlaybackQueue(): SavedPlaybackQueue? = runCatching {
+        val raw = prefs.getString(KEY_SAVED_QUEUE, null) ?: return null
+        val json = JSONObject(raw)
+        val array = json.optJSONArray("songs") ?: return null
+        val songs = (0 until array.length()).mapNotNull { i ->
+            SongJsonSerializer.deserialize(array.optString(i))
+        }
+        if (songs.isEmpty()) return null
+        val index = json.optInt("index", 0).coerceIn(0, songs.lastIndex)
+        SavedPlaybackQueue(
+            songs = songs,
+            index = index,
+            positionMs = json.optLong("positionMs", 0L).coerceAtLeast(0L),
+            shuffleEnabled = json.optBoolean("shuffle", false),
+            repeatMode = json.optInt("repeatMode", 0)
+        )
+    }.getOrNull()
+
+    fun clearSavedPlaybackQueue() {
+        prefs.edit().remove(KEY_SAVED_QUEUE).apply()
+    }
+
+    private companion object {
+        const val KEY_SAVED_QUEUE = "saved_queue"
+        const val MAX_SAVED_QUEUE_SIZE = 200
     }
 }

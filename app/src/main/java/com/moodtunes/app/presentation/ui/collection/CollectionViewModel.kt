@@ -1,9 +1,12 @@
 package com.moodtunes.app.presentation.ui.collection
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.moodtunes.app.data.local.playlist.PlaylistTransferManager
 import com.moodtunes.app.data.remote.OnlineStreamRepository
 import com.moodtunes.app.data.remote.api.YouTubeSessionStore
+import com.moodtunes.app.domain.model.ListeningStats
 import com.moodtunes.app.domain.model.Playlist
 import com.moodtunes.app.domain.model.Song
 import com.moodtunes.app.domain.model.YouTubeItem
@@ -29,6 +32,9 @@ enum class CollectionTab(val label: String, val requiresYouTube: Boolean) {
     ARTISTS("Artists", true),
     YT_PLAYLISTS("YT Playlists", true),
     FAVORITES("Favorites", false),
+    RECENT("Recent", false),
+    TOP("Most Played", false),
+    STATS("Stats", false),
     PLAYLISTS("Playlists", false)
 }
 
@@ -39,6 +45,8 @@ data class CollectionUiState(
     val shelves: List<YouTubeShelf> = emptyList(),
     val songs: List<Song> = emptyList(),
     val localPlaylists: List<Playlist> = emptyList(),
+    val stats: ListeningStats? = null,
+    val message: String? = null,
     val isLoading: Boolean = false,
     val error: String? = null,
     val currentSong: Song? = null,
@@ -51,6 +59,7 @@ class CollectionViewModel @Inject constructor(
     private val sessionStore: YouTubeSessionStore,
     private val musicRepository: IMusicRepository,
     private val playlistRepository: IPlaylistRepository,
+    private val playlistTransferManager: PlaylistTransferManager,
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
     private val playbackManager: PlaybackManager
 ) : ViewModel() {
@@ -105,7 +114,39 @@ class CollectionViewModel @Inject constructor(
                     isLoading = false,
                     songs = favorites,
                     shelves = emptyList(),
-                    localPlaylists = emptyList()
+                    localPlaylists = emptyList(),
+                    stats = null
+                )
+            }
+            return
+        }
+
+        if (tab == CollectionTab.RECENT) {
+            viewModelScope.launch {
+                _state.value = _state.value.copy(isLoading = true, error = null)
+                val recent = runCatching { musicRepository.getRecentlyPlayed(50).first() }
+                    .getOrDefault(emptyList())
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    songs = recent,
+                    shelves = emptyList(),
+                    localPlaylists = emptyList(),
+                    stats = null
+                )
+            }
+            return
+        }
+
+        if (tab == CollectionTab.TOP || tab == CollectionTab.STATS) {
+            viewModelScope.launch {
+                _state.value = _state.value.copy(isLoading = true, error = null)
+                val stats = runCatching { musicRepository.getListeningStats().first() }.getOrNull()
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    songs = stats?.topTracks.orEmpty(),
+                    shelves = emptyList(),
+                    localPlaylists = emptyList(),
+                    stats = stats
                 )
             }
             return
@@ -120,7 +161,8 @@ class CollectionViewModel @Inject constructor(
                     isLoading = false,
                     songs = emptyList(),
                     shelves = emptyList(),
-                    localPlaylists = playlists
+                    localPlaylists = playlists,
+                    stats = null
                 )
             }
             return
@@ -207,6 +249,26 @@ class CollectionViewModel @Inject constructor(
                     .filter { !onFavoritesTab || it.isFavorite }
             )
         }
+    }
+
+    fun importM3u(uri: Uri) {
+        viewModelScope.launch {
+            val result = playlistTransferManager.importM3u(uri)
+            val message = when {
+                result.succeeded -> buildString {
+                    append("Imported \"${result.playlistName}\" (${result.importedTracks} tracks)")
+                    if (result.skippedEntries > 0) append(", ${result.skippedEntries} skipped")
+                }
+                result.skippedEntries > 0 -> "No playable YouTube Music links found in that file."
+                else -> "Could not import that M3U file."
+            }
+            _state.value = _state.value.copy(message = message)
+            if (result.succeeded) load(CollectionTab.PLAYLISTS)
+        }
+    }
+
+    fun consumeMessage() {
+        _state.value = _state.value.copy(message = null)
     }
 
     fun playPause() = playbackManager.playPause()

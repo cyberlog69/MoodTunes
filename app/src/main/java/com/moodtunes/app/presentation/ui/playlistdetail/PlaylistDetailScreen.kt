@@ -1,5 +1,9 @@
 package com.moodtunes.app.presentation.ui.playlistdetail
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -17,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -35,6 +40,19 @@ fun PlaylistDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val playlist = uiState.playlist
+    val context = LocalContext.current
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri: Uri? ->
+        uri?.let(viewModel::exportM3u)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
@@ -211,6 +229,20 @@ fun PlaylistDetailScreen(
                             Icon(Icons.Rounded.Add, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("Add")
+                        }
+                        IconButton(
+                            onClick = {
+                                val safeName = (playlist?.name ?: "playlist")
+                                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                    .ifBlank { "playlist" }
+                                exportLauncher.launch("$safeName.m3u")
+                            }
+                        ) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = "Export M3U",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
 
